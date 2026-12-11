@@ -227,9 +227,13 @@ async function renderAdminPanel(app){
     if(!rounds.length) list.appendChild(el('div',{class:'hint'},'Noch keine Runden angelegt.'));
     rounds.forEach(r=>{
       const n = Object.keys(r.submissions||{}).length;
+      const pillText = r.status==='done' ? 'fertig' : (r.status==='error' ? 'Fehler' : 'läuft');
       const c2 = el('div',{class:'card'});
-      c2.appendChild(el('div',{},r.name+' ',el('span',{class:'pill'},r.status==='done'?'fertig':'läuft')));
+      c2.appendChild(el('div',{},r.name+' ',el('span',{class:'pill'},pillText)));
       c2.appendChild(el('div',{class:'hint'}, n+' von '+r.participants.length+' haben geantwortet.'));
+      if(r.status==='error'){
+        c2.appendChild(el('div',{class:'hint',style:'color:var(--accent);'}, 'Es gibt einen Konflikt – eine gültige Zuordnung ist aktuell nicht möglich. Die Teilnehmer werden gebeten, ihre Angabe anzupassen. (Wer genau betroffen ist, wird hier bewusst nicht angezeigt.)'));
+      }
       list.appendChild(c2);
     });
   }
@@ -277,7 +281,9 @@ async function goAfterNameChosen(){
   state.view='submit'; render();
 }
 
-function renderSubmit(app){
+async function renderSubmit(app){
+  const fresh = await loadRound(state.roundId);
+  state.round = fresh;
   app.appendChild(el('div',{class:'sub'},'Hallo '+state.myName+'! Hast du schon ein Geschenk besorgt?'));
   const c = el('div',{class:'card'});
   const row = el('div',{class:'radio-row'});
