@@ -118,6 +118,31 @@ function computeAssignment(participants, submissions, seed){
   return result;
 }
 
+function diagnoseImpossible(participants, submissions){
+  const fixed = {}; const claimed = new Set();
+  participants.forEach(n=>{
+    const s = submissions[n];
+    if(s && s.hasGift && s.giftFor){ fixed[n]=s.giftFor; claimed.add(s.giftFor); }
+  });
+  const givers = participants.filter(n=>!fixed[n]);
+  const receivers = participants.filter(n=>!claimed.has(n));
+  if(givers.length===1 && receivers.length===1 && givers[0]===receivers[0]){
+    return givers[0]+' müsste sich selbst beschenken, weil alle anderen bereits vergeben sind. Bitte ändert eine der "schon ein Geschenk für…"-Angaben, damit wieder eine Lösung möglich ist.';
+  }
+  return 'Mit der aktuellen Kombination ist keine gültige Zuordnung ohne Selbstbeschenkung möglich. Bitte ändert eine der "schon ein Geschenk für…"-Angaben.';
+}
+
+function tryFinalize(data){
+  for(let i=0;i<300;i++){
+    const seed = Math.floor(Math.random()*1e9);
+    const assignment = computeAssignment(data.participants, data.submissions, seed);
+    if(assignment && Object.keys(assignment).length === data.participants.length){
+      return {ok:true, seed};
+    }
+  }
+  return {ok:false};
+}
+
 async function loadRound(id){
   const snap = await getDoc(doc(db,'rounds',id));
   return snap.exists() ? snap.data() : null;
@@ -135,7 +160,7 @@ function render(){
   app.appendChild(el('h1',{},'🎁 Wichteln'));
   const views = {home:renderHome, adminLogin:renderAdminLogin, adminPanel:renderAdminPanel,
     pickRound:renderPickRound, pickName:renderPickName, submit:renderSubmit,
-    waiting:renderWaiting, result:renderResult};
+    waiting:renderWaiting, result:renderResult, error:renderError};
   views[state.view](app);
 }
 
@@ -247,6 +272,7 @@ async function goAfterNameChosen(){
   const r = await loadRound(state.roundId);
   state.round = r;
   if(r.status==='done'){ state.view='result'; render(); return; }
+  if(r.status==='error'){ state.view='error'; render(); return; }
   if(r.submissions[state.myName]){ state.view='waiting'; render(); return; }
   state.view='submit'; render();
 }
@@ -275,13 +301,19 @@ function renderSubmit(app){
     const data = snap.data();
     data.submissions[state.myName] = {hasGift, giftFor};
     const submitted = Object.keys(data.submissions).length;
-    if(submitted >= data.participants.length && data.status==='collecting'){
-      data.status='done';
-      data.seed = Math.floor(Math.random()*1e9);
+    if(submitted >= data.participants.length){
+      const attempt = tryFinalize(data);
+      if(attempt.ok){
+        data.status='done'; data.seed=attempt.seed; data.errorInfo=null;
+      } else {
+        data.status='error'; data.errorInfo=diagnoseImpossible(data.participants, data.submissions);
+      }
+    } else {
+      data.status='collecting'; data.errorInfo=null;
     }
     await setDoc(doc(db,'rounds',state.roundId), data);
     state.round = data;
-    state.view = data.status==='done' ? 'result' : 'waiting';
+    state.view = data.status==='done' ? 'result' : (data.status==='error' ? 'error' : 'waiting');
     render();
   }},'Absenden'));
   app.appendChild(c);
@@ -297,8 +329,18 @@ function renderWaiting(app){
     const r = await loadRound(state.roundId);
     state.round = r;
     if(r.status==='done'){ state.view='result'; }
+    if(r.status==='error'){ state.view='error'; }
     render();
   }},'Aktualisieren'));
+}
+
+function renderError(app){
+  const c = el('div',{class:'card'});
+  c.appendChild(el('div',{style:'color:var(--accent); font-weight:600;'},'⚠️ Keine gültige Zuordnung möglich'));
+  c.appendChild(el('div',{class:'hint'}, state.round.errorInfo || 'Bitte ändert eine der Angaben.'));
+  app.appendChild(c);
+  app.appendChild(el('button',{onClick:()=>{ state.view='submit'; render(); }},'Meine Angabe ändern'));
+  app.appendChild(el('a',{class:'link',onClick:()=>{state.view='home'; render();}},'← Zur Startseite'));
 }
 
 function renderResult(app){
