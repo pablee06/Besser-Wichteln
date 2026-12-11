@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wichteln</title>
+<style>
+:root{
+  --bg:#faf7f2; --card:#fff; --text:#2a2420; --muted:#8a7f72;
+  --accent:#b23a48; --border:#e7ddd0; --radius:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#1c1816; --card:#262120; --text:#f1e9df; --muted:#a79a8c;
+    --accent:#e0637a; --border:#3a332e;
+  }
+}
+*{box-sizing:border-box;}
+body{margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+#app{max-width:480px; margin:0 auto; padding:24px 16px 60px;}
+h1{font-size:1.4rem; margin:0 0 4px;}
+.sub{color:var(--muted); font-size:0.9rem; margin-bottom:20px;}
+.card{background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:18px; margin-bottom:14px;}
+button{background:var(--accent); color:#fff; border:none; border-radius:10px; padding:11px 16px; font-size:0.95rem; cursor:pointer; width:100%; margin-top:8px;}
+button.secondary{background:transparent; color:var(--text); border:1px solid var(--border);}
+select,input[type=text],input[type=password],textarea{width:100%; padding:10px; border-radius:10px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.95rem; margin-top:4px;}
+textarea{min-height:110px; resize:vertical; font-family:inherit;}
+label{display:block; font-size:0.9rem; margin-top:12px; font-weight:600;}
+.tabs{display:flex; gap:8px; margin-bottom:18px;}
+.tabs button{width:auto; flex:1; background:var(--card); color:var(--text); border:1px solid var(--border);}
+.result{font-size:1.15rem; text-align:center; padding:20px 10px;}
+.result b{color:var(--accent); font-size:1.4rem;}
+.hint{color:var(--muted); font-size:0.82rem; margin-top:10px; line-height:1.4;}
+.err{color:var(--accent); font-size:0.88rem; margin-top:6px;}
+.pill{display:inline-block; font-size:0.75rem; padding:2px 8px; border-radius:999px; background:var(--border); margin-left:6px;}
+.radio-row{display:flex; gap:10px; margin-top:8px;}
+.radio-row label{display:flex; align-items:center; gap:6px; font-weight:400; margin-top:0;}
+a.link{color:var(--accent); font-size:0.85rem; cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="app">Lädt…</div>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js';
+import {
+  getFirestore, doc, getDoc, setDoc, collection, getDocs
+} from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
+
+// ====== HIER DEINE FIREBASE-KONFIGURATION EINTRAGEN ======
+// Siehe README.md: Firebase-Projekt anlegen -> Web-App hinzufügen -> Config kopieren
+const firebaseConfig = {
+  apiKey: "DEIN_API_KEY",
+  authDomain: "DEIN_PROJEKT.firebaseapp.com",
+  projectId: "DEIN_PROJEKT",
+  storageBucket: "DEIN_PROJEKT.appspot.com",
+  messagingSenderId: "...",
+  appId: "..."
+};
+// ===========================================================
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+const $ = s => document.querySelector(s);
+const el = (tag, props={}, ...kids) => {
+  const e = document.createElement(tag);
+  Object.entries(props).forEach(([k,v])=>{
+    if(k==='class') e.className=v;
+    else if(k.startsWith('on')) e.addEventListener(k.slice(2).toLowerCase(), v);
+    else e.setAttribute(k,v);
+  });
+  kids.forEach(k=>{ if(typeof k==='string') e.appendChild(document.createTextNode(k)); else if(k) e.appendChild(k); });
+  return e;
+};
+
+async function sha256(str){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+function mulberry32(seed){
+  return function(){
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = (t + Math.imul(t ^ t >>> 7, 61 | t)) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function computeAssignment(participants, submissions, seed){
+  const fixed = {}; const claimed = new Set();
+  participants.forEach(n=>{
+    const s = submissions[n];
+    if(s && s.hasGift && s.giftFor){ fixed[n]=s.giftFor; claimed.add(s.giftFor); }
+  });
+  const givers = participants.filter(n=>!fixed[n]);
+  const receivers = participants.filter(n=>!claimed.has(n));
+  const rnd = mulberry32(seed);
+  const arr = receivers.slice();
+  for(let i=arr.length-1;i>0;i--){
+    const j = Math.floor(rnd()*(i+1));
+    [arr[i],arr[j]]=[arr[j],arr[i]];
+  }
+  for(let i=0;i<givers.length;i++){
+    if(givers[i]===arr[i]){
+      let swapped=false;
+      for(let j=0;j<arr.length;j++){
+        if(j!==i && arr[j]!==givers[i] && givers[j]!==arr[i]){
+          [arr[i],arr[j]]=[arr[j],arr[i]]; swapped=true; break;
+        }
+      }
+      if(!swapped) return null;
+    }
+  }
+  const result = {...fixed};
+  givers.forEach((g,i)=>{ result[g]=arr[i]; });
+  return result;
+}
+
+async function loadRound(id){
+  const snap = await getDoc(doc(db,'rounds',id));
+  return snap.exists() ? snap.data() : null;
+}
+async function listRounds(){
+  const snap = await getDocs(collection(db,'rounds'));
+  return snap.docs.map(d=>({id:d.id, ...d.data()}));
+}
+
+let state = { view:'home', roundId:null, round:null, myName:null };
+
+function render(){
+  const app = $('#app');
+  app.innerHTML = '';
+  app.appendChild(el('h1',{},'🎁 Wichteln'));
+  const views = {home:renderHome, adminLogin:renderAdminLogin, adminPanel:renderAdminPanel,
+    pickRound:renderPickRound, pickName:renderPickName, submit:renderSubmit,
+    waiting:renderWaiting, result:renderResult};
+  views[state.view](app);
+}
+
+function renderHome(app){
+  app.appendChild(el('div',{class:'sub'},'Wähle einen Bereich.'));
+  const t = el('div',{class:'tabs'});
+  t.appendChild(el('button',{onClick:()=>{state.view='pickRound'; render();}},'Teilnehmer'));
+  t.appendChild(el('button',{onClick:()=>{state.view='adminLogin'; render();}},'Admin'));
+  app.appendChild(t);
+}
+
+function renderAdminLogin(app){
+  const c = el('div',{class:'card'});
+  c.appendChild(el('label',{},'Admin-Passwort'));
+  const pw = el('input',{type:'password'});
+  c.appendChild(pw);
+  const err = el('div',{class:'err'});
+  c.appendChild(err);
+  c.appendChild(el('button',{onClick: async ()=>{
+    const snap = await getDoc(doc(db,'admin','config'));
+    const hash = await sha256(pw.value);
+    if(!snap.exists()){
+      if(!pw.value){ err.textContent='Bitte ein Passwort eingeben.'; return; }
+      await setDoc(doc(db,'admin','config'), {hash});
+      state.view='adminPanel'; render(); return;
+    }
+    if(snap.data().hash===hash){ state.view='adminPanel'; render(); }
+    else err.textContent='Falsches Passwort.';
+  }},'Anmelden'));
+  app.appendChild(c);
+  app.appendChild(el('a',{class:'link',onClick:()=>{state.view='home'; render();}},'← Zurück'));
+}
+
+async function renderAdminPanel(app){
+  app.appendChild(el('div',{class:'sub'},'Neue Runde anlegen oder bestehende einsehen.'));
+  const c = el('div',{class:'card'});
+  c.appendChild(el('label',{},'Name der Runde'));
+  const name = el('input',{type:'text'});
+  c.appendChild(name);
+  c.appendChild(el('label',{},'Teilnehmer (ein Name pro Zeile)'));
+  const names = el('textarea');
+  c.appendChild(names);
+  const err = el('div',{class:'err'});
+  c.appendChild(err);
+  c.appendChild(el('button',{onClick: async ()=>{
+    const participants = [...new Set(names.value.split('\n').map(s=>s.trim()).filter(Boolean))];
+    if(!name.value.trim() || participants.length<2){ err.textContent='Bitte Namen (mind. 2) und einen Rundennamen angeben.'; return; }
+    const id = 'r_'+Date.now();
+    await setDoc(doc(db,'rounds',id), {
+      name:name.value.trim(), participants, submissions:{}, status:'collecting', seed:null, createdAt:Date.now()
+    });
+    name.value=''; names.value='';
+    renderList();
+  }},'Runde erstellen'));
+  app.appendChild(c);
+  app.appendChild(el('div',{class:'sub'},'Bestehende Runden'));
+  const list = el('div');
+  app.appendChild(list);
+  app.appendChild(el('a',{class:'link',onClick:()=>{state.view='home'; render();}},'← Abmelden'));
+
+  async function renderList(){
+    list.innerHTML='';
+    const rounds = (await listRounds()).sort((a,b)=>b.createdAt-a.createdAt);
+    if(!rounds.length) list.appendChild(el('div',{class:'hint'},'Noch keine Runden angelegt.'));
+    rounds.forEach(r=>{
+      const n = Object.keys(r.submissions||{}).length;
+      const c2 = el('div',{class:'card'});
+      c2.appendChild(el('div',{},r.name+' ',el('span',{class:'pill'},r.status==='done'?'fertig':'läuft')));
+      c2.appendChild(el('div',{class:'hint'}, n+' von '+r.participants.length+' haben geantwortet.'));
+      list.appendChild(c2);
+    });
+  }
+  renderList();
+}
+
+async function renderPickRound(app){
+  app.appendChild(el('div',{class:'sub'},'Wähle eure Wichtel-Runde.'));
+  const rounds = (await listRounds()).sort((a,b)=>b.createdAt-a.createdAt);
+  if(!rounds.length){
+    app.appendChild(el('div',{class:'hint'},'Es wurde noch keine Runde angelegt. Bitte den Admin fragen.'));
+    app.appendChild(el('a',{class:'link',onClick:()=>{state.view='home'; render();}},'← Zurück'));
+    return;
+  }
+  const c = el('div',{class:'card'});
+  const sel = el('select');
+  rounds.forEach(r=> sel.appendChild(el('option',{value:r.id}, r.name+(r.status==='done'?' (fertig)':''))));
+  c.appendChild(sel);
+  c.appendChild(el('button',{onClick: async ()=>{
+    state.roundId = sel.value;
+    state.round = await loadRound(state.roundId);
+    state.view='pickName'; render();
+  }},'Weiter'));
+  app.appendChild(c);
+  app.appendChild(el('a',{class:'link',onClick:()=>{state.view='home'; render();}},'← Zurück'));
+}
+
+function renderPickName(app){
+  app.appendChild(el('div',{class:'sub'},'Runde: '+state.round.name+' — wer bist du?'));
+  const c = el('div',{class:'card'});
+  const sel = el('select');
+  state.round.participants.forEach(n=> sel.appendChild(el('option',{value:n}, n)));
+  c.appendChild(sel);
+  c.appendChild(el('button',{onClick:()=>{ state.myName = sel.value; goAfterNameChosen(); }},'Weiter'));
+  app.appendChild(c);
+  app.appendChild(el('a',{class:'link',onClick:()=>{state.view='pickRound'; render();}},'← Zurück'));
+}
+
+async function goAfterNameChosen(){
+  const r = await loadRound(state.roundId);
+  state.round = r;
+  if(r.status==='done'){ state.view='result'; render(); return; }
+  if(r.submissions[state.myName]){ state.view='waiting'; render(); return; }
+  state.view='submit'; render();
+}
+
+function renderSubmit(app){
+  app.appendChild(el('div',{class:'sub'},'Hallo '+state.myName+'! Hast du schon ein Geschenk besorgt?'));
+  const c = el('div',{class:'card'});
+  const row = el('div',{class:'radio-row'});
+  const rNo = el('input',{type:'radio',name:'g',value:'no',checked:'checked'});
+  const rYes = el('input',{type:'radio',name:'g',value:'yes'});
+  row.appendChild(el('label',{},rNo,'Noch keins'));
+  row.appendChild(el('label',{},rYes,'Schon eins'));
+  c.appendChild(row);
+  const forWrap = el('div',{style:'display:none'});
+  const sel = el('select');
+  state.round.participants.filter(n=>n!==state.myName).forEach(n=>sel.appendChild(el('option',{value:n},n)));
+  forWrap.appendChild(el('label',{},'Für wen?'));
+  forWrap.appendChild(sel);
+  c.appendChild(forWrap);
+  rYes.addEventListener('change',()=>{ forWrap.style.display='block'; });
+  rNo.addEventListener('change',()=>{ forWrap.style.display='none'; });
+  c.appendChild(el('button',{onClick: async ()=>{
+    const hasGift = rYes.checked;
+    const giftFor = hasGift ? sel.value : null;
+    const snap = await getDoc(doc(db,'rounds',state.roundId));
+    const data = snap.data();
+    data.submissions[state.myName] = {hasGift, giftFor};
+    const submitted = Object.keys(data.submissions).length;
+    if(submitted >= data.participants.length && data.status==='collecting'){
+      data.status='done';
+      data.seed = Math.floor(Math.random()*1e9);
+    }
+    await setDoc(doc(db,'rounds',state.roundId), data);
+    state.round = data;
+    state.view = data.status==='done' ? 'result' : 'waiting';
+    render();
+  }},'Absenden'));
+  app.appendChild(c);
+}
+
+function renderWaiting(app){
+  const n = Object.keys(state.round.submissions).length;
+  app.appendChild(el('div',{class:'card'},
+    el('div',{},'Danke! Wir warten noch auf andere Teilnehmer.'),
+    el('div',{class:'hint'}, n+' von '+state.round.participants.length+' haben schon geantwortet.')
+  ));
+  app.appendChild(el('button',{class:'secondary',onClick: async ()=>{
+    const r = await loadRound(state.roundId);
+    state.round = r;
+    if(r.status==='done'){ state.view='result'; }
+    render();
+  }},'Aktualisieren'));
+}
+
+function renderResult(app){
+  const assignment = computeAssignment(state.round.participants, state.round.submissions, state.round.seed);
+  const c = el('div',{class:'card result'});
+  if(!assignment || !assignment[state.myName]){
+    c.appendChild(el('div',{},'Für diese Konstellation konnte leider keine gültige Zuordnung berechnet werden. Bitte den Admin kontaktieren.'));
+  } else {
+    c.appendChild(el('div',{},'Du beschenkst:'));
+    c.appendChild(el('div',{}, el('b',{}, assignment[state.myName])));
+  }
+  app.appendChild(c);
+  app.appendChild(el('div',{class:'hint'},'Dieses Ergebnis wird nur dir angezeigt — bitte nicht weitersagen.'));
+  app.appendChild(el('a',{class:'link',onClick:()=>{state.view='home'; render();}},'← Zur Startseite'));
+}
+
+render();
+</script>
+</body>
+</html>
