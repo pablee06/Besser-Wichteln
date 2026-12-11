@@ -311,7 +311,7 @@ async function renderSubmit(app){
     if(hasGift){
       const dup = Object.entries(data.submissions).find(([n,s])=> n!==state.myName && s.hasGift && s.giftFor===giftFor);
       if(dup){
-        submitErr.textContent = dup[0]+' hat ebenfalls angegeben, für '+giftFor+' schon ein Geschenk zu haben. Bitte sprecht euch ab, wer es wirklich beschenkt, bevor ihr absendet.';
+        submitErr.textContent = 'Für diese Person hat bereits jemand anderes angegeben, schon ein Geschenk zu haben. Bitte wähle eine andere Person aus.';
         return;
       }
     }
